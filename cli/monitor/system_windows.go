@@ -93,6 +93,7 @@ func (m *Monitor) collectSystemStats(elapsed float64) SystemStats {
 // collectCPUUsage gets per-core CPU usage on Windows
 func (m *Monitor) collectCPUUsage(elapsed float64) []float32 {
 	var cpuUsages []float32
+	var newCPUTimes []cpuTimes
 
 	// Use NtQuerySystemInformation to get processor times
 	// SystemProcessorPerformanceInformation = 8
@@ -136,44 +137,17 @@ func (m *Monitor) collectCPUUsage(elapsed float64) []float32 {
 
 		perfInfo := (*SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION)(unsafe.Pointer(&buffer[offset]))
 
-		// Calculate CPU usage from delta
-		usage := float32(0.0)
-
-		if i < len(m.prevCPUTimes) {
-			prev := m.prevCPUTimes[i]
-
-			// Total time = IdleTime + KernelTime + UserTime
-			totalTime := perfInfo.IdleTime + perfInfo.KernelTime + perfInfo.UserTime
-			busyTime := perfInfo.KernelTime + perfInfo.UserTime
-
-			prevTotalTime := int64(prev.Idle + prev.System + prev.User)
-			prevBusyTime := int64(prev.System + prev.User)
-
-			timeDelta := totalTime - prevTotalTime
-			busyDelta := busyTime - prevBusyTime
-
-			if timeDelta > 0 {
-				usage = float32(busyDelta) / float32(timeDelta) * 100.0
-			}
-		}
-
-		cpuUsages = append(cpuUsages, usage)
-	}
-
-	// Store current values for next refresh
-	var newCPUTimes []cpuTimes
-	for i := 0; i < numProcessors && i*int(perfInfoSize) < len(buffer); i++ {
-		offset := uintptr(i) * perfInfoSize
-		if offset+perfInfoSize > bufferSize {
-			break
-		}
-
-		perfInfo := (*SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION)(unsafe.Pointer(&buffer[offset]))
-		newCPUTimes = append(newCPUTimes, cpuTimes{
+		current := cpuTimes{
 			User:   uint64(perfInfo.UserTime),
 			System: uint64(perfInfo.KernelTime),
 			Idle:   uint64(perfInfo.IdleTime),
-		})
+		}
+		var usage float32
+		if i < len(m.prevCPUTimes) {
+			usage = windowsCPUUsage(m.prevCPUTimes[i], current)
+		}
+		cpuUsages = append(cpuUsages, usage)
+		newCPUTimes = append(newCPUTimes, current)
 	}
 
 	m.prevCPUTimes = newCPUTimes
